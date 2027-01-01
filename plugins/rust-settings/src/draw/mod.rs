@@ -65,7 +65,7 @@ pub(super) fn theme() -> Theme {
         return Theme {
             themed: true, online: Some(at.online), good: at.good, warn: at.warn, bad: at.bad, on_accent: p.bg,
             bg: p.bg, card: at.surface, sep: p.line, hover: p.hover, accent: p.accent,
-            fg: p.text, dim: p.dim, off: mix(p.bg, p.text, 0.24), square: s.square(), glass: false, light: false,
+            fg: p.text, dim: p.dim, off: mix(p.bg, p.text, 0.24), square: s.square(), glass: false, light: st::atmos::is_light(),
         };
     }
     theme_for(st::pal(), s, st::custom_colors(), glass::aurora_enabled(), st::card())
@@ -96,8 +96,8 @@ pub(super) unsafe fn text(dc: HDC, font: isize, s: &str, r: RECT, color: u32, fl
 /// Draws a row label, optionally stacked with a muted subtitle inside `ROW_H`.
 pub(super) fn row_label(ink: &mut Ink, label: &str, hint: Option<&str>, r: RECT, lr: RECT, fg: u32, dim: u32, p: &dyn Fn(i32) -> i32) {
     if let Some(h) = hint.filter(|s| !s.is_empty()) {
-        ink.body(14.5, label, RECT { top: r.top + p(7), bottom: r.top + p(29), ..lr }, fg, DT_LEFT);
-        ink.body(12.0, h, RECT { top: r.top + p(27), bottom: r.bottom - p(7), ..lr }, dim, DT_LEFT);
+        ink.body(14.5, label, RECT { top: r.top + p(5), bottom: r.top + p(26), ..lr }, fg, DT_LEFT);
+        ink.body(12.0, h, RECT { top: r.top + p(28), bottom: r.bottom - p(6), ..lr }, dim, DT_LEFT);
     } else {
         ink.body(14.5, label, lr, fg, DT_LEFT);
     }

@@ -5,7 +5,7 @@ use super::*;
 pub(crate) const LIT: u32 = rgb(255, 150, 125); // the accent as text on a dark ground
 pub(crate) const SOFT: u32 = rgb(222, 232, 242); // small text on the desktop and the footer
 pub(crate) const INK: u32 = rgb(52, 59, 66); // text on a grey, not chosen part
-pub(crate) const INK_MUTED: u32 = rgb(95, 111, 129); // micro-subtitle on light cards
+pub(crate) const INK_MUTED: u32 = rgb(75, 90, 107); // micro-subtitle on light cards (WCAG AA >= 5.9:1)
 pub(crate) const SUB_ON: u32 = rgb(183, 194, 207); // micro-subtitle on selected dark cards
 pub(crate) const GREY: u32 = rgb(154, 163, 173);
 
@@ -157,7 +157,7 @@ pub(super) unsafe fn paint(ui: &Ui, s: &State, hover: Option<usize>) {
             let fg = if hover == Some(ID_HELP + i) || INFO_OPEN.get() == Some(i) {
                 if l.on { ON_ACCENT } else { ACCENT }
             } else if l.on {
-                rgb(255, 215, 204)
+                ON_ACCENT
             } else {
                 INK
             };

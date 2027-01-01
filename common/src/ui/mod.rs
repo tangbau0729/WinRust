@@ -56,7 +56,7 @@ pub fn theme() -> Theme {
         return Theme {
             contrast: false, themed: true, good: at.good, warn: at.warn, bad: at.bad, on_accent: p.bg,
             bg: p.bg, card: at.surface, sep: p.line, accent: p.accent,
-            fg: p.text, dim: p.dim, square: s.square(), light: false,
+            fg: p.text, dim: p.dim, square: s.square(), light: st::atmos::is_light(),
         }.readable();
     }
     theme_for(st::pal(), s, st::custom_colors().map(|c| c[0]), st::card())

@@ -8,6 +8,8 @@ use super::wmi::{wmi_set_mp_bool, wmi_set_mp_u8};
 use super::*;
 
 pub(super) const SMB1_KEY: &str = r"SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters";
+pub(super) const SMB1_CLIENT_KEY: &str = r"SYSTEM\CurrentControlSet\Services\mrxsmb10";
+pub(super) const SMB_SIGN_KEY: &str = r"SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters";
 pub(super) const LLMNR_KEY: &str = r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient";
 pub(super) const AUTORUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer";
 pub(super) const PUBLIC_FW_KEY: &str = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile";
@@ -77,12 +79,32 @@ pub(crate) fn shield_score() -> (usize, usize) {
 }
 
 pub(super) fn apply_harden(key: &str, on: bool) -> bool {
+    use std::os::windows::process::CommandExt;
     match key {
         "lsa" => sys::set_hklm_dword(LSA_KEY, "RunAsPPL", u32::from(on)),
-        "smb1" => sys::set_hklm_dword(SMB1_KEY, "SMB1", u32::from(!on)),
+        "smb1" => {
+            let mut ok = sys::set_hklm_dword(SMB1_KEY, "SMB1", u32::from(!on));
+            let _ = sys::set_hklm_dword(SMB1_CLIENT_KEY, "Start", if on { 4 } else { 3 });
+            ok |= sys::set_hklm_dword(SMB_SIGN_KEY, "RequireSecuritySignature", u32::from(on));
+            ok
+        }
         "llmnr" => sys::set_hklm_dword(LLMNR_KEY, "EnableMulticast", u32::from(!on)),
-        "autorun" => sys::set_hklm_dword(AUTORUN_KEY, "NoDriveTypeAutoRun", if on { 0xFF } else { 0x91 }),
-        "publock" => sys::set_hklm_dword(PUBLIC_FW_KEY, "DoNotAllowExceptions", u32::from(on)),
+        "autorun" => {
+            let a = sys::set_hklm_dword(AUTORUN_KEY, "NoDriveTypeAutoRun", if on { 0xFF } else { 0x91 });
+            let b = sys::set_hklm_dword(AUTORUN_KEY, "NoAutorun", u32::from(on));
+            a || b
+        }
+        "publock" => {
+            let reg_ok = sys::set_hklm_dword(PUBLIC_FW_KEY, "DoNotAllowExceptions", u32::from(on));
+            let policy = if on { "blockinboundalways,allowoutbound" } else { "blockinbound,allowoutbound" };
+            let netsh = winrust_common::launch::system_program("netsh.exe");
+            let live_ok = std::process::Command::new(&netsh)
+                .args(["advfirewall", "set", "publicprofile", "firewallpolicy", policy])
+                .creation_flags(NO_WINDOW)
+                .status()
+                .is_ok_and(|s| s.success());
+            reg_ok || live_ok
+        }
         _ => false,
     }
 }
@@ -106,36 +128,49 @@ pub(super) fn apply_shield_all() -> bool {
     ok
 }
 
-/// Applies or reverts Surfshark-CleanWeb-style AdGuard malware & ad-blocking DNS on all connected IPv4 adapters.
+/// Returns true when any active connected adapter currently uses CleanWeb AdGuard DNS.
+pub(crate) fn cleanweb_active() -> bool {
+    crate::net::adapters().iter().any(|a| {
+        a.up && a.dns.iter().any(|d| d == "94.140.14.14" || d == "94.140.15.15" || d.eq_ignore_ascii_case("2a10:50c0::ad1:ff"))
+    })
+}
+
+/// Applies or reverts Surfshark-CleanWeb-style AdGuard malware & ad-blocking DNS (both IPv4 and IPv6
+/// to prevent dual-stack DNS leaks) on all connected adapters using numeric interface indices.
 pub(super) fn apply_cleanweb_dns(enable: bool) -> bool {
     use std::os::windows::process::CommandExt;
     let adapters = crate::net::adapters();
-    let targets: Vec<_> = adapters.iter().filter(|a| a.up && a.if_index > 0 && !a.ipv4.is_empty()).collect();
+    let targets: Vec<_> = adapters.iter().filter(|a| a.up && (a.if_index > 0 || a.ipv6_if_index > 0)).collect();
     if targets.is_empty() {
         return false;
     }
     let netsh = winrust_common::launch::system_program("netsh.exe");
+    let run = |args: &[&str]| {
+        std::process::Command::new(&netsh)
+            .args(args)
+            .creation_flags(NO_WINDOW)
+            .status()
+            .is_ok_and(|s| s.success())
+    };
     let mut any_ok = false;
     for a in targets {
-        let name = format!("name={}", a.name);
-        if enable {
-            let s1 = std::process::Command::new(&netsh)
-                .args(["interface", "ipv4", "set", "dnsservers", &name, "static", "94.140.14.14", "primary", "validate=no"])
-                .creation_flags(NO_WINDOW)
-                .status()
-                .is_ok_and(|s| s.success());
-            let _ = std::process::Command::new(&netsh)
-                .args(["interface", "ipv4", "add", "dnsservers", &name, "94.140.15.15", "index=2", "validate=no"])
-                .creation_flags(NO_WINDOW)
-                .status();
-            any_ok |= s1;
-        } else {
-            let s = std::process::Command::new(&netsh)
-                .args(["interface", "ipv4", "set", "dnsservers", &name, "source=dhcp"])
-                .creation_flags(NO_WINDOW)
-                .status()
-                .is_ok_and(|s| s.success());
-            any_ok |= s;
+        if a.if_index > 0 {
+            let idx = format!("name={}", a.if_index);
+            if enable {
+                any_ok |= run(&["interface", "ipv4", "set", "dnsservers", &idx, "static", "94.140.14.14", "primary", "validate=no"]);
+                let _ = run(&["interface", "ipv4", "add", "dnsservers", &idx, "94.140.15.15", "index=2", "validate=no"]);
+            } else {
+                any_ok |= run(&["interface", "ipv4", "set", "dnsservers", &idx, "source=dhcp"]);
+            }
+        }
+        if a.ipv6_if_index > 0 {
+            let idx6 = format!("name={}", a.ipv6_if_index);
+            if enable {
+                let _ = run(&["interface", "ipv6", "set", "dnsservers", &idx6, "static", "2a10:50c0::ad1:ff", "primary", "validate=no"]);
+                let _ = run(&["interface", "ipv6", "add", "dnsservers", &idx6, "2a10:50c0::ad2:ff", "index=2", "validate=no"]);
+            } else {
+                let _ = run(&["interface", "ipv6", "set", "dnsservers", &idx6, "source=dhcp"]);
+            }
         }
     }
     any_ok

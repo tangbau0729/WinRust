@@ -2,8 +2,8 @@
 
 use super::defender::{def_snapshot, read_defender, read_threats};
 use super::hardening::{
-    archive_scan_on, autorun_disabled, cloud_high_on, llmnr_disabled, lsa_on, net_prot_on,
-    public_lockdown_on, shield_score, smb1_disabled, usb_scan_on,
+    archive_scan_on, autorun_disabled, cleanweb_active, cloud_high_on, llmnr_disabled, lsa_on,
+    net_prot_on, public_lockdown_on, shield_score, smb1_disabled, usb_scan_on,
 };
 use super::ops::{hvci_needs_restart, is_admin};
 use super::status::{
@@ -137,7 +137,11 @@ pub(crate) fn rows() -> Vec<Row> {
                 tr!("rust_settings.llmnr_hint").into(),
             ),
             Row::Hint(
-                Box::new(Row::Item(tr!("rust_settings.cleanweb_dns_on").into(), "94.140.14.14".into(), Cmd::SecToggle("cleanweb-on"))),
+                Box::new(Row::Item(
+                    tr!("rust_settings.cleanweb_dns_on").into(),
+                    if cleanweb_active() { format!("{} · 94.140.14.14", on_label(true)) } else { "94.140.14.14".into() },
+                    Cmd::SecToggle("cleanweb-on"),
+                )),
                 tr!("rust_settings.cleanweb_dns_hint").into(),
             ),
             Row::Item(tr!("rust_settings.cleanweb_dns_off").into(), "DHCP".into(), Cmd::SecToggle("cleanweb-off")),

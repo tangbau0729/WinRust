@@ -216,7 +216,7 @@
 "installer.turns_off_telemetry_copilot_recall_start" = "關閉遙測回傳、Copilot、Recall、開始功能表廣告與 Edge 背景常駐。"
 "installer.selected_services_and_registry_policies" = "修改前自動備份每個服務與設定舊值，不會刪除任何應用程式。"
 "installer.uninstall_runs_debloat_undo_and_restores" = "解除安裝會自動執行備份還原，將每個開關恢復原本狀態。"
-"installer.removes_apps_no_undo" = "精簡預載程式 · 支援自動備份還原"
+"installer.removes_apps_no_undo" = "精簡預載程式 · 可自動還原"
 "installer.permanently_uninstalls_bundled_junk_apps" = "移除預裝多餘程式（Clipchamp、新聞、天氣、Cortana 等）並停用遙測排程。"
 "installer.removes_appx_for_all_users_and_os_image" = "改採安全可逆模式：備份清單後僅對目前使用者移除，保留商店、設定與相片。"
 "installer.irreversible_no_automatic_undo_reinstall" = "解除安裝時自動重新啟用排程並還原預載程式，所有個人檔案皆不受影響。"
