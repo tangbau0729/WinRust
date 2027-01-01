@@ -124,9 +124,9 @@ pub(crate) fn apply_steps(h: isize, steps: Vec<(usize, bool)>, update: bool) -> 
     Ok(format!("{done}.{note}"))
 }
 
-/// A purge that has run stays on: unticking it would only delete purge.exe, the apps do not come back.
-pub(crate) fn locked(i: usize) -> bool {
-    PLUGINS[i].name == "purge" && INSTALLED[i].load(Relaxed)
+/// Every component (including `purge`, now backed by an automatic undo manifest) can be unticked and reverted.
+pub(crate) fn locked(_i: usize) -> bool {
+    false
 }
 
 pub(crate) unsafe fn ask(hwnd: HWND, d: Dialog) {

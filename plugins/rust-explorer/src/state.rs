@@ -159,7 +159,10 @@ pub(crate) const TAB_MAGIC: usize = 0x5258_5441; // WM_COPYDATA's dwData for it
 pub(crate) const TAB_MOVE_MAGIC: usize = 0x5258_544D; // WM_COPYDATA's dwData for the folder of a moved tab: "slot\0folder"
 
 fn row_fields(name: String, m: Option<&fs::Metadata>, avail: u8) -> Row {
-    let dir = m.is_some_and(|m| m.is_dir());
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    // Directory symlinks and NTFS junctions (mklink /d, /j) carry FILE_ATTRIBUTE_DIRECTORY even when
+    // Rust's `Metadata::is_dir()` returns false on unresolved reparse metadata (#5408).
+    let dir = m.is_some_and(|m| m.is_dir() || (m.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0));
     Row { avail, display_date: None, name, dir, size: if dir && !desk() { SIZE_UNKNOWN } else { m.map_or(0, |m| m.len()) }, time: m.map_or(0, |m| m.last_write_time()), created: m.map_or(0, |m| m.creation_time()), duration: None, icon: -1, thumb: -2, hdr: false, grp: -1 }
 }
 

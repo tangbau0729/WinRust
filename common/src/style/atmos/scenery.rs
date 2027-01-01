@@ -46,7 +46,7 @@ impl Art<'_> {
                 self.rect(x,y-2,1,5,light);
             }
         }
-        match n {
+        match ((n.saturating_sub(1)) % 5) + 1 {
             1=>{
                 self.disk(74,13,8,light);
                 self.disk(78,10,8,0);

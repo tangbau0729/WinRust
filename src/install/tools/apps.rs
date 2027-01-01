@@ -181,5 +181,9 @@ pub(crate) fn pu_install() -> Result<(), String> {
 }
 
 pub(crate) fn pu_uninstall() -> Result<(), String> {
+    let exe = pu_dir().join("purge.exe");
+    if exe.is_file() {
+        soft("purge-undo", out(&exe.display().to_string(), &["--undo"]).map(|_| ()));
+    }
     tool_remove("purge")
 }

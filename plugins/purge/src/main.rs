@@ -10,6 +10,8 @@
 use std::{fs, io::Write, path::PathBuf, process::Command};
 use winrust_common::{tweaks::TELEMETRY_TASKS, tr, trf};
 
+mod backup;
+
 /// Apps to remove: exact package names (case-insensitive), or publisher prefixes ending with '.' ("Disney.", "AmazonVideo.", "king.com.").
 /// A publisher or brand word alone is not enough: "Facebook.Muse" and "Contoso.NetflixRemote" are unrelated apps (#2568, #2893).
 const JUNK: &[&str] = &[
@@ -194,7 +196,13 @@ fn plan(od: bool, edge: bool, all: bool) {
     }
 }
 
-fn apply(od: bool, edge: bool, all: bool) -> Result<(), String> {
+fn appx_manifest_for(full: &str) -> String {
+    let (ok, out) = ps(&format!("(Get-AppxPackage -AllUsers | Where-Object {{ $_.PackageFullName -eq '{full}' }} | Select-Object -First 1).InstallLocation"));
+    let loc = out.trim();
+    if ok && !loc.is_empty() { format!(r"{loc}\AppxManifest.xml") } else { String::new() }
+}
+
+fn apply(od: bool, edge: bool, all: bool, permanent: bool) -> Result<(), String> {
     let dir = log_dir();
     fs::create_dir_all(&dir).map_err(|e| trf!("purge.run_as_admin", dir.display(), e))?;
     let mut log = fs::OpenOptions::new().create(true).append(true).open(dir.join("removed.txt")).map_err(|e| e.to_string())?;
@@ -209,12 +217,37 @@ fn apply(od: bool, edge: bool, all: bool) -> Result<(), String> {
     };
     for i in split(found()?, all).0 {
         match i {
-            Item::Appx { full, name } => did(trf!("purge.app", name = name), ps(&format!("Remove-AppxPackage -Package '{full}' -AllUsers -ErrorAction Stop")).0),
-            Item::Prov { pkg, name } => did(trf!("purge.provisioned", name = name), ps(&format!("Remove-AppxProvisionedPackage -Online -PackageName '{pkg}' -ErrorAction Stop")).0),
+            Item::Appx { full, name } => {
+                let manifest = appx_manifest_for(&full);
+                let cmd = if permanent {
+                    format!("Remove-AppxPackage -Package '{full}' -AllUsers -ErrorAction Stop")
+                } else {
+                    // Reversible mode: unregister active package while keeping system manifest intact so `--undo` can restore it.
+                    format!("Remove-AppxPackage -Package '{full}' -ErrorAction Stop")
+                };
+                let ok = ps(&cmd).0;
+                if ok && !permanent {
+                    let _ = backup::append_entry(&dir, &backup::UndoEntry::Appx { name: name.clone(), manifest });
+                }
+                did(trf!("purge.app", name = name), ok);
+            }
+            Item::Prov { pkg, name } => {
+                if permanent {
+                    did(trf!("purge.provisioned", name = name), ps(&format!("Remove-AppxProvisionedPackage -Online -PackageName '{pkg}' -ErrorAction Stop")).0);
+                }
+            }
         }
     }
     for t in TELEMETRY_TASKS.iter().filter(|t| task_exists(t)) {
-        did(trf!("purge.task_2", t = t), run("schtasks.exe", &["/Delete", "/TN", t, "/F"]).0);
+        if permanent {
+            did(trf!("purge.task_2", t = t), run("schtasks.exe", &["/Delete", "/TN", t, "/F"]).0);
+        } else {
+            let ok = run("schtasks.exe", &["/Change", "/TN", t, "/Disable"]).0;
+            if ok {
+                let _ = backup::append_entry(&dir, &backup::UndoEntry::Task((*t).to_string()));
+            }
+            did(trf!("purge.task_2", t = t), ok);
+        }
     }
     if od {
         let _ = run("taskkill", &["/f", "/im", "OneDrive.exe"]);
@@ -233,8 +266,39 @@ fn apply(od: bool, edge: bool, all: bool) -> Result<(), String> {
             None => println!("{}", tr!("purge.skip_edge_not_present")),
         }
     }
-    println!("{}", trf!("purge.this_cannot_be_undone_a", dir.join("removed.txt").display()));
+    if permanent {
+        println!("{}", trf!("purge.this_cannot_be_undone_a", dir.join("removed.txt").display()));
+    }
     if failed > 0 { Err(trf!("purge.item_s_failed_run_as", failed)) } else { Ok(()) }
+}
+
+fn undo() -> Result<(), String> {
+    let dir = log_dir();
+    let entries = backup::load_entries(&dir);
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut remaining = Vec::new();
+    for entry in entries.into_iter().rev() {
+        let ok = match &entry {
+            backup::UndoEntry::Task(t) => !task_exists(t) || run("schtasks.exe", &["/Change", "/TN", t, "/Enable"]).0,
+            backup::UndoEntry::Appx { name, manifest } => {
+                if backup::safe_manifest_path(manifest) && std::path::Path::new(manifest).is_file() {
+                    ps(&format!("Add-AppxPackage -DisableDevelopmentMode -Register '{manifest}' -ErrorAction Stop")).0
+                } else if !name.contains('\'') {
+                    ps(&format!(r#"Get-AppxPackage -AllUsers -Name '{name}' | ForEach-Object {{ Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\AppxManifest.xml" -ErrorAction SilentlyContinue }}"#)).0
+                } else {
+                    false
+                }
+            }
+        };
+        if !ok {
+            remaining.push(entry);
+        }
+    }
+    remaining.reverse();
+    backup::save_remaining(&dir, &remaining)?;
+    Ok(())
 }
 
 fn main() {
@@ -242,18 +306,20 @@ fn main() {
     winrust_common::utf8_console();
     let a: Vec<String> = winrust_common::launch::args().skip(1).collect();
     let has = |f: &str| a.iter().any(|x| x == f);
-    let r = if has("--ask") {
+    let r = if has("--undo") {
+        undo()
+    } else if has("--ask") {
         plan(has("--onedrive"), has("--edge"), has("--all"));
         print!("{}", tr!("purge.this_removes_the_apps_above"));
         let _ = std::io::stdout().flush();
         let mut line = String::new();
         let _ = std::io::stdin().read_line(&mut line);
-        let r = if line.trim() == "YES" { apply(has("--onedrive"), has("--edge"), has("--all")) } else { println!("{}", tr!("purge.nothing_removed")); Ok(()) };
+        let r = if line.trim() == "YES" { apply(has("--onedrive"), has("--edge"), has("--all"), has("--permanent")) } else { println!("{}", tr!("purge.nothing_removed")); Ok(()) };
         println!("{}", tr!("purge.press_enter_to_close"));
         let _ = std::io::stdin().read_line(&mut line);
         r
     } else if has("--apply") {
-        apply(has("--onedrive"), has("--edge"), has("--all"))
+        apply(has("--onedrive"), has("--edge"), has("--all"), has("--permanent"))
     } else {
         plan(has("--onedrive"), has("--edge"), has("--all"));
         Ok(())

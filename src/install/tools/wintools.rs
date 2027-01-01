@@ -65,9 +65,15 @@ fn ifeo(exe: &str) -> String {
     format!(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}")
 }
 
+fn wt_journal() -> Result<Journal, String> {
+    Journal::open("wintools", Vec::new)
+}
+
 fn wt_redirected(key: &str) -> bool {
     i18n::reg::get_text(key, "Debugger").is_some_and(|d| {
-        d.trim_matches('"').eq_ignore_ascii_case(&wt_dir().join("wintools.exe").to_string_lossy())
+        let clean = d.trim().trim_matches('"');
+        clean.eq_ignore_ascii_case(&wt_dir().join("wintools.exe").to_string_lossy())
+            || clean.to_ascii_lowercase().ends_with(r"\wintools\wintools.exe")
     })
 }
 
@@ -83,9 +89,10 @@ fn restore_one_ifeo(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// IFEO Debugger for selected tools; restores any previously redirected tool that is no longer selected.
-/// Another program's Debugger is always left alone.
+/// IFEO Debugger for selected tools; records every original value in `Journal` before writing so uninstall
+/// and rollback always restore the exact prior Windows state (#5396). Another program's Debugger is left alone.
 fn wt_sync_redirect(selected: WtSelection) -> Result<(), String> {
+    let j = wt_journal()?;
     let exe = format!("\"{}\"", wt_dir().join("wintools.exe").display());
     let targets = selected.ifeo_targets();
     for name in WT_REPLACES {
@@ -101,26 +108,39 @@ fn wt_sync_redirect(selected: WtSelection) -> Result<(), String> {
         // Windows 11 filters notepad.exe to its Store app, which skips the Debugger above
         if reg_dword(&key, "UseFilter") == Some(1) {
             reg_add_dword(&key, "WinRustUseFilter", 1)?;
-            reg_add_dword(&key, "UseFilter", 0)?;
+            j.set_reg(&key, "UseFilter", "REG_DWORD", "0")?;
         }
-        reg_add_str(&key, "Debugger", &exe)?;
+        j.set_reg(&key, "Debugger", "REG_SZ", &exe)?;
     }
     Ok(())
 }
 
 pub(crate) fn wt_leftovers() -> bool {
     // Older installs have no selection file. Restore redirects even when the exe was removed.
-    WT_REPLACES.iter().any(|name| {
-        let key = ifeo(name);
-        wt_redirected(&key) || i18n::reg::get_dword(&key, "WinRustUseFilter") == Some(1)
-    })
+    program_files().join(r"WinRust\journal\wintools.txt").is_file()
+        || WT_REPLACES.iter().any(|name| {
+            let key = ifeo(name);
+            wt_redirected(&key) || i18n::reg::get_dword(&key, "WinRustUseFilter") == Some(1)
+        })
 }
 
 fn wt_restore() -> Result<(), String> {
-    for name in WT_REPLACES {
-        restore_one_ifeo(name)?;
+    let j = wt_journal();
+    let mut errs = Vec::new();
+    if let Ok(ref journal) = j
+        && let Err(e) = journal.give_back()
+    {
+        errs.push(e);
     }
-    Ok(())
+    for name in WT_REPLACES {
+        if let Err(e) = restore_one_ifeo(name) {
+            errs.push(e);
+        }
+    }
+    if let Ok(ref journal) = j {
+        journal.finish_if(errs.is_empty());
+    }
+    if errs.is_empty() { Ok(()) } else { Err(errs.join("; ")) }
 }
 
 fn wt_sync_links(selected: WtSelection) {

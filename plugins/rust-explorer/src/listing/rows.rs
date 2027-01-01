@@ -190,12 +190,12 @@ fn read_sorted(dir: &PathBuf, (col, asc): (usize, bool), complete: bool) -> Resu
             // a link's own marks count, not its target's: "Documents and Settings" is hidden, Users is not
             let shown = !desk() && SHOW_HIDDEN.load(Relaxed);
             if m.as_ref().is_some_and(|m| concealed(m.file_attributes(), shown, SHOW_SYSTEM.load(Relaxed))) { continue; }
+            let path = e.path();
             let m = if m.as_ref().is_none_or(|m| m.is_symlink() || (m.file_attributes() & 0x400 != 0)) {
-                fs::metadata(e.path()).ok().or(m)
+                exact::metadata(&path).ok().or(m)
             } else {
                 m
             };
-            let path = e.path();
             let name = if n == 0 { exact::show_name(&e.file_name()) } else { exact::show_name(path.as_os_str()) };
             rows.push(row_at(name, &path, m.as_ref()));
         }

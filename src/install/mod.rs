@@ -3,6 +3,7 @@
 use crate::*;
 mod explorer;
 mod journal;
+mod live_backup;
 mod lyrics;
 use winrust_common::install::owned;
 mod put;
@@ -175,6 +176,15 @@ pub(crate) fn require_admin() -> Result<(), String> {
     if winrust_common::proc::elevated() { Ok(()) } else { Err(not_admin_msg().into()) }
 }
 
+fn active_plugin_names() -> Vec<&'static str> {
+    PLUGINS.iter().filter(|p| (p.installed)() || leftovers(p.name)).map(|p| p.name).collect()
+}
+
+pub(crate) fn sync_live_backup(event: &str, component: &str) {
+    let active = active_plugin_names();
+    soft("live-backup", live_backup::sync_snapshot_at(&program_files(), event, component, &active));
+}
+
 // Shared by the window and the command line, so both do exactly the same thing.
 pub(crate) fn install_plugin(i: usize) -> Result<String, String> {
     let p = &PLUGINS[i];
@@ -183,10 +193,14 @@ pub(crate) fn install_plugin(i: usize) -> Result<String, String> {
     init().inspect_err(|e| log(&trf!("installer.error_3", p.name, e = e)))?; // before anything is written: no user, no install
     let was = (p.installed)(); // already installed = an update: a failure must not remove the working copy
     WARN.lock().unwrap().clear();
-    // one per run is enough: Windows keeps at most one a day, and each try starts PowerShell
-    static POINT: AtomicBool = AtomicBool::new(false);
-    if !POINT.swap(true, Relaxed) {
-        soft(tr!("installer.restore_point_was_not_created"), checkpoint());
+    // Always capture an instant, non-destructive live state snapshot & offline recovery script before modifying Windows.
+    // Destructive Windows System Restore points are opt-in only (WINRUST_LEGACY_RESTORE_POINT=1) so rolling back never wipes later files.
+    sync_live_backup("pre-install", p.name);
+    if env::var_os("WINRUST_LEGACY_RESTORE_POINT").is_some_and(|v| v == "1") {
+        static POINT: AtomicBool = AtomicBool::new(false);
+        if !POINT.swap(true, Relaxed) {
+            soft(tr!("installer.restore_point_was_not_created"), checkpoint());
+        }
     }
     if let Err(e) = inst() {
         log(&trf!("installer.error_3", p.name, e = e));
@@ -197,10 +211,12 @@ pub(crate) fn install_plugin(i: usize) -> Result<String, String> {
             Ok(()) => tr!("installer.automatic_rollback_completed").to_string(),
             Err(u) => trf!("installer.automatic_rollback_failed", u = u),
         };
+        sync_live_backup("auto-rollback", p.name);
         log(&format!("{}: {rollback}", p.name));
         return Err(format!("{e} ({rollback})"));
     }
     updater_sync(); // first install: the WinRust-update task appears (a failure is a warning)
+    sync_live_backup(if was { "post-update" } else { "post-install" }, p.name);
     let w = WARN.lock().unwrap().clone();
     log(&format!("{}: {} {}", p.name, if was { tr!("installer.updated") } else { tr!("installer.installed") }, w.join(" | ")));
     let note = if w.is_empty() { String::new() } else { trf!("installer.warnings_see_programdata_plugin_launcher", w.len()) };
@@ -213,8 +229,14 @@ pub(crate) fn uninstall_plugin(i: usize) -> Result<String, String> {
     require_admin()?;
     WARN.lock().unwrap().clear();
     init_soft();
+    sync_live_backup("pre-uninstall", p.name);
     uninst().inspect_err(|e| log(&trf!("installer.uninstall_error", p.name, e = e)))?;
     updater_sync();
+    if active_plugin_names().is_empty() {
+        live_backup::clear_if_empty(&program_files());
+    } else {
+        sync_live_backup("post-uninstall", p.name);
+    }
     let w = WARN.lock().unwrap().clone();
     log(&format!("{}: {} {}", p.name, tr!("installer.removed"), w.join(" | ")));
     let note = if w.is_empty() { String::new() } else { trf!("installer.warnings_see_programdata_plugin_launcher", w.len()) };
@@ -310,8 +332,17 @@ pub(crate) fn rollback_with(settings: Settings, mut on_result: impl FnMut(usize,
         }
     }
     updater_sync(); // nothing left: the update task and the installer copy go too
+    // Ensure native Windows shell and IME text input framework are active after rollback.
+    winrust_common::settings::ensure_explorer_shell();
+    let ctf = PathBuf::from(winrust_common::launch::windows_dir()).join(r"System32\ctfmon.exe");
+    if ctf.is_file() && winrust_common::proc::pids("ctfmon.exe").is_empty() {
+        let _ = winrust_common::launch::executable_args(&ctf, &[]);
+    }
     if errs.is_empty() && !PLUGINS.iter().any(|p| (p.installed)() || leftovers(p.name)) {
+        live_backup::clear_if_empty(&program_files());
         sweep(settings);
+    } else {
+        sync_live_backup("post-rollback", "all");
     }
     let warnings = WARN.lock().unwrap().join(" | ");
     let note = if warnings.is_empty() { "" } else {

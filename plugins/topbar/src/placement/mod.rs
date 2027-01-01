@@ -201,7 +201,18 @@ pub(super) unsafe fn fix_work_area_drift(hwnd: HWND) {
         return;
     }
     if explorer_appbar::manages_hwnd(hwnd) {
-        if main_work_pair().is_some() { explorer_appbar::invalidate_pos(hwnd); place(hwnd); return; }
+        if main_work_pair().is_some() {
+            explorer_appbar::invalidate_pos(hwnd);
+            place(hwnd);
+            // If Explorer's AppBar silently dropped the reservation and rcWork still overlaps our bar (#5419),
+            // enforce SPI_SETWORKAREA directly so maximized windows stay clear of the visible taskbar.
+            if main_work_pair().is_some()
+                && let Some(want) = cached_work(BAR_WORK.get())
+            {
+                set_work_area(want);
+            }
+            return;
+        }
     } else if let Some(want) = cached_work(BAR_WORK.get()) {
         set_work_area(want);
     }

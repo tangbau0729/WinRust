@@ -112,6 +112,10 @@ name = "install-journal"
 path = "src/install/journal/ops.rs"
 
 [[test]]
+name = "install-live-backup"
+path = "src/install/live_backup.rs"
+
+[[test]]
 name = "explorer-folder-backups"
 path = "src/install/explorer/folder_backup.rs"
 

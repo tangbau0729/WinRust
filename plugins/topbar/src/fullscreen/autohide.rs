@@ -175,11 +175,47 @@ unsafe fn point_in_visible_wnd(hwnd: HWND, pt: POINT) -> bool {
     GetWindowRect(hwnd, &mut r) != 0 && point_in_rect([r.left, r.top, r.right, r.bottom], (pt.x, pt.y))
 }
 
+/// True when the bar is visible and the cursor sits over a third-party topmost popup / tooltip window
+/// (for example custom tray icon hover popups from antivirus or system utilities, #5409).
+unsafe fn pointer_over_third_party_tray_popup(pt: POINT, hmon: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> bool {
+    if BAR_P.get() <= 0.0 {
+        return false;
+    }
+    let w = WindowFromPoint(pt);
+    if w.is_null() {
+        return false;
+    }
+    let root = GetAncestor(w, GA_ROOT);
+    if root.is_null() || IsWindowVisible(root) == 0 || IsZoomed(root) != 0 {
+        return false;
+    }
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(root, &mut pid);
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    let ex = GetWindowLongW(root, GWL_EXSTYLE) as u32;
+    let style = GetWindowLongW(root, GWL_STYLE) as u32;
+    if ex & WS_EX_TOPMOST == 0 || (style & WS_POPUP == 0 && ex & WS_EX_TOOLWINDOW == 0) {
+        return false;
+    }
+    let mut r: RECT = zeroed();
+    let mut mi: MONITORINFO = zeroed();
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    if GetWindowRect(root, &mut r) == 0 || GetMonitorInfoW(hmon, &mut mi) == 0 {
+        return false;
+    }
+    let pop_area = i64::from((r.right - r.left).max(0)) * i64::from((r.bottom - r.top).max(0));
+    let mon_area = i64::from((mi.rcMonitor.right - mi.rcMonitor.left).max(1)) * i64::from((mi.rcMonitor.bottom - mi.rcMonitor.top).max(1));
+    pop_area > 0 && pop_area * 2 < mon_area
+}
+
 unsafe fn pointer_over_primary_popup(pt: POINT) -> bool {
     let hmon = crate::barmon::hmon();
     (popups::tray_flyout_on_primary() && point_in_visible_wnd(TRAYFLY.get(), pt))
         || (thumbs::preview_open_on_primary() && point_in_visible_wnd(thumbs::PVWND.get(), pt))
         || (fly::open_on(hmon) && fly::current_hwnd().is_some_and(|w| point_in_visible_wnd(w, pt)))
+        || pointer_over_third_party_tray_popup(pt, hmon)
 }
 
 pub(crate) unsafe fn pointer_over_secondary_popup(bar: HWND, mon: windows_sys::Win32::Graphics::Gdi::HMONITOR, pt: POINT) -> bool {

@@ -48,13 +48,33 @@ fn kill_shell_explorer() {
 
 /// Store apps (Settings, Calculator) need the immersive shell services Explorer hosted (#242). ShellAppRuntime provides them
 /// without an Explorer shell and must run with the desktop user's normal token: an elevated copy breaks UWP COM activation.
+/// Also ensures `ctfmon.exe` and `TextInputHost.exe` stay running so CJK IME candidate bars keep working without Explorer (#5396).
 pub(crate) fn start_app_runtime() {
     if winrust_common::settings::explorer_shell() { return; } // any other shell window (the topbar's, our desktop's) hosts no Store apps
     let Some(root) = std::env::var_os("SystemRoot") else { return };
-    let runtime = PathBuf::from(root).join(r"System32\ShellAppRuntime.exe");
-    if !runtime.exists() || winrust_common::proc::pids("ShellAppRuntime.exe").into_iter().any(same_session) { return; }
-    winrust_common::settings::suppress_runtime_run();
-    log(&format!("ShellAppRuntime spawn (user token) -> {}", winrust_common::launch::executable_args(&runtime, &[])));
+    let root = PathBuf::from(root);
+    let runtime = root.join(r"System32\ShellAppRuntime.exe");
+    if runtime.exists() && !winrust_common::proc::pids("ShellAppRuntime.exe").into_iter().any(same_session) {
+        winrust_common::settings::suppress_runtime_run();
+        log(&format!("ShellAppRuntime spawn (user token) -> {}", winrust_common::launch::executable_args(&runtime, &[])));
+    }
+    start_text_input_hosts(&root);
+}
+
+/// Ensures Windows Text Services Framework (`ctfmon.exe`) and the modern IME candidate UI host
+/// (`TextInputHost.exe`) are active in this session while Explorer is replaced (#5396).
+fn start_text_input_hosts(sysroot: &std::path::Path) {
+    let ctf = sysroot.join(r"System32\ctfmon.exe");
+    if ctf.is_file() && !winrust_common::proc::pids("ctfmon.exe").into_iter().any(same_session) {
+        log(&format!("ctfmon spawn (user token) -> {}", winrust_common::launch::executable_args(&ctf, &[])));
+    }
+    if winrust_common::proc::pids("TextInputHost.exe").into_iter().any(same_session) {
+        return;
+    }
+    let host = sysroot.join(r"SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\TextInputHost.exe");
+    if host.is_file() {
+        log(&format!("TextInputHost spawn (user token) -> {}", winrust_common::launch::executable_args(&host, &[])));
+    }
 }
 
 /// Gives the user Explorer back (with a normal, not elevated, token: the shell must never run elevated).

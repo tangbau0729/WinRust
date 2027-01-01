@@ -8,11 +8,13 @@ use windows_sys::Win32::{Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_
     System::Threading::WaitForSingleObject};
 mod paper;
 mod bitmap;
+mod presets;
 mod scenery;
 pub use paper::fill;
+pub use presets::NAMES;
 pub use scenery::scene;
+use presets::THEMES;
 
-pub const NAMES: [&str; 5] = ["Matrix", "Glacier", "Amber", "Iris", "Clay"];
 pub const MAX_TRANSPARENCY: u8 = 35;
 pub const ONLINE_TINT: f32 = 0.09;
 pub const MAX_GRAIN: u16 = 500;
@@ -75,24 +77,6 @@ pub struct Theme {
     pub exit: u32,
 }
 
-const fn hex(v: u32) -> u32 { rgb((v >> 16) as u8, (v >> 8) as u8, v as u8) }
-const fn theme(online: u32, cs: [u32;9]) -> Theme {
-    let [base, surface, ink, accent, line, hover, active, dim, exit] = cs;
-    Theme {
-        pal: Pal { bg: hex(base), text: hex(ink), accent: hex(accent), line: hex(line),
-            hover: hex(hover), active: hex(active), dim: hex(dim) },
-        online: hex(online), surface: hex(surface), good: hex(0x84E7AB), warn: hex(0xFFD284),
-        bad: hex(0xFF948C), exit: hex(exit),
-    }
-}
-static THEMES: [Theme;5] = [
-    theme(0x76FF72, [0x2B2B2B,0x323232,0xB8FFCA,0x53B559,0x465048,0x384139,0x405344,0x90BB9B,0xE99C94]),
-    theme(0x71E8FF, [0x1A222C,0x222D39,0xC1E8FF,0x66B7EE,0x394857,0x293D4F,0x34536B,0x92B4C9,0xF59F9B]),
-    theme(0xFFE066, [0x2B2521,0x352E27,0xFFE0A6,0xE9A94C,0x524535,0x463929,0x5D452B,0xCAB08B,0xFF9C82]),
-    theme(0xEBBBFF, [0x25222F,0x302A3B,0xE6D7FF,0xB192EE,0x494257,0x3D344D,0x504366,0xB7A9CE,0xFFA3B9]),
-    theme(0x7EDC8C, [0x191919,0x202020,0xEFEFEF,0xD97757,0x303030,0x2A2A2A,0x404040,0x9C9C9C,0xF0A08C]),
-];
-
 fn path() -> Option<PathBuf> {
     let root = PathBuf::from(std::env::var_os("APPDATA")?);
     root.is_absolute().then(|| root.join("WinRust").join("atmosphere.txt"))
@@ -116,6 +100,13 @@ pub fn current() -> Option<&'static Theme> {
     let id = config().preset.checked_sub(1)?;
     if super::style() != Style::Normal { return None; }
     THEMES.get(id as usize)
+}
+/// True when the active atmosphere preset uses a light surface (dark text on bright background).
+pub fn is_light() -> bool {
+    current().is_some_and(|t| {
+        let (r, g, b) = (t.pal.bg & 255, (t.pal.bg >> 8) & 255, (t.pal.bg >> 16) & 255);
+        r + g + b > 384
+    })
 }
 pub(super) fn reload() { slot().store(read().pack(), Relaxed); }
 pub fn set_config(c: Config) -> io::Result<()> {
@@ -163,7 +154,8 @@ mod tests {
     #[test]
     fn disabled_without_settings_and_invalid_file_is_not_a_preset() {
         assert_eq!(Config::default().preset, 0);
-        for text in ["theme=6","theme=1\ntransparency=36","grain=501","grain=-1","theme=x"] {
+        let oob = format!("theme={}", NAMES.len() + 1);
+        for text in [oob.as_str(),"theme=1\ntransparency=36","grain=501","grain=-1","theme=x"] {
             assert!(Config::parse(text).is_none());
         }
     }
@@ -190,6 +182,10 @@ mod tests {
             };
             0.2126*ch(0)+0.7152*ch(8)+0.0722*ch(16)
         };
+        let contrast = |a: u32, b: u32| {
+            let (la, lb) = (luminance(a), luminance(b));
+            (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+        };
         for t in THEMES {
             // The active sidebar row also receives the badge tint.
             let mut pill = 0;
@@ -198,11 +194,11 @@ mod tests {
                 let v = channel(t.pal.active)*(1.0-ONLINE_TINT) + channel(t.online)*ONLINE_TINT;
                 pill |= (v.ceil() as u32) << shift;
             }
-            assert!((luminance(t.online)+0.05)/(luminance(pill)+0.05) >= 4.5);
+            assert!(contrast(t.online, pill) >= 4.5);
             for ink in [t.pal.text,t.pal.dim,t.exit,t.good,t.online,t.warn,t.bad] {
-                assert!((luminance(ink)+0.05)/(luminance(t.surface)+0.05) >= 4.5);
+                assert!(contrast(ink, t.surface) >= 4.5);
             }
-            assert!((luminance(t.pal.accent)+0.05)/(luminance(t.pal.bg)+0.05) >= 3.);
+            assert!(contrast(t.pal.accent, t.pal.bg) >= 3.);
         }
     }
 }
