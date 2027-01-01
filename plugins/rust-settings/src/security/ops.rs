@@ -1,5 +1,6 @@
 //! Security operations: CLI encoding, elevation, firewall/SmartScreen writes, and op dispatch.
 
+use super::hardening::{apply_cleanweb_dns, apply_harden, apply_shield_all, harden_key};
 use super::wmi::{wmi_mp_exclusion, wmi_set_mp_bool, wmi_set_mp_u8};
 use super::*;
 
@@ -9,6 +10,8 @@ pub(super) fn mp_bool_prop(key: &str) -> Option<&'static str> {
         "behavior" => Some("DisableBehaviorMonitoring"),
         "ioav" => Some("DisableIOAVProtection"),
         "script" => Some("DisableScriptScanning"),
+        "usb" => Some("DisableRemovableDriveScanning"),
+        "archive" => Some("DisableArchiveScanning"),
         _ => None,
     }
 }
@@ -19,6 +22,8 @@ pub(super) fn mp_bool_key(prop: &str) -> Option<&'static str> {
         "DisableBehaviorMonitoring" => Some("behavior"),
         "DisableIOAVProtection" => Some("ioav"),
         "DisableScriptScanning" => Some("script"),
+        "DisableRemovableDriveScanning" => Some("usb"),
+        "DisableArchiveScanning" => Some("archive"),
         _ => None,
     }
 }
@@ -29,6 +34,8 @@ pub(super) fn mp_u8_spec(key: &str) -> Option<(&'static str, u8)> {
         "cfa" => Some(("EnableControlledFolderAccess", 2)),
         "maps" => Some(("MAPSReporting", 2)),
         "samples" => Some(("SubmitSamplesConsent", 3)),
+        "netprot" => Some(("EnableNetworkProtection", 2)),
+        "cloud" => Some(("CloudBlockLevel", 6)),
         _ => None,
     }
 }
@@ -39,6 +46,8 @@ pub(super) fn mp_u8_key(prop: &str) -> Option<&'static str> {
         "EnableControlledFolderAccess" => Some("cfa"),
         "MAPSReporting" => Some("maps"),
         "SubmitSamplesConsent" => Some("samples"),
+        "EnableNetworkProtection" => Some("netprot"),
+        "CloudBlockLevel" => Some("cloud"),
         _ => None,
     }
 }
@@ -65,6 +74,9 @@ pub(super) fn parse_op(args: &[String]) -> Option<SecOp> {
         }
         [cmd, path] if cmd == "excl-add" && valid_exclusion(path) => Some(SecOp::AddExclusion(path.trim().to_string())),
         [cmd, path] if cmd == "excl-rm" && valid_exclusion(path) => Some(SecOp::RemoveExclusion(path.trim().to_string())),
+        [cmd, key, val] if cmd == "harden" => Some(SecOp::Harden { key: harden_key(key)?, on: bit(val)? }),
+        [cmd] if cmd == "shield-all" => Some(SecOp::ShieldAll),
+        [cmd, val] if cmd == "cleanweb-dns" => Some(SecOp::CleanWebDns(bit(val)?)),
         _ => None,
     }
 }
@@ -79,6 +91,9 @@ pub(super) fn encode_op(op: &SecOp) -> Vec<String> {
         SecOp::MpU8 { prop, value } => vec!["--sec".into(), "mp-u8".into(), mp_u8_key(prop).unwrap_or("").into(), value.to_string()],
         SecOp::AddExclusion(p) => vec!["--sec".into(), "excl-add".into(), p.clone()],
         SecOp::RemoveExclusion(p) => vec!["--sec".into(), "excl-rm".into(), p.clone()],
+        SecOp::Harden { key, on } => vec!["--sec".into(), "harden".into(), (*key).into(), b(*on)],
+        SecOp::ShieldAll => vec!["--sec".into(), "shield-all".into()],
+        SecOp::CleanWebDns(on) => vec!["--sec".into(), "cleanweb-dns".into(), b(*on)],
     }
 }
 
@@ -208,6 +223,9 @@ pub(super) fn apply_op(op: &SecOp) -> bool {
         SecOp::MpU8 { prop, value } => wmi_set_mp_u8(prop, *value),
         SecOp::AddExclusion(path) => wmi_mp_exclusion(true, path),
         SecOp::RemoveExclusion(path) => wmi_mp_exclusion(false, path),
+        SecOp::Harden { key, on } => apply_harden(key, *on),
+        SecOp::ShieldAll => apply_shield_all(),
+        SecOp::CleanWebDns(on) => apply_cleanweb_dns(*on),
     }
 }
 

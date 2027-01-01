@@ -1,5 +1,9 @@
 //! Defender state/threat polling, toggle actions, exclusions, and restore commands.
 
+use super::hardening::{
+    archive_scan_on, autorun_disabled, cloud_high_on, llmnr_disabled, lsa_on, net_prot_on,
+    public_lockdown_on, smb1_disabled, usb_scan_on,
+};
 use super::ops::{
     dispatch_op, hvci_needs_restart, is_defender_uri, is_hvci_running_services, quote_win_arg,
     valid_exclusion,
@@ -27,16 +31,20 @@ pub(super) fn read_defender() {
                 st.ioav = wmi_bool(&cs, "IoavProtectionEnabled");
                 st.version = wmi_str(&cs, "AntivirusSignatureVersion");
             }
-            if let Some(pr) = wmi_first(&svc, "SELECT DisableRealtimeMonitoring, DisableBehaviorMonitoring, DisableIOAVProtection, DisableScriptScanning, MAPSReporting, SubmitSamplesConsent, PUAProtection, EnableControlledFolderAccess, ExclusionPath FROM MSFT_MpPreference") {
+            if let Some(pr) = wmi_first(&svc, "SELECT DisableRealtimeMonitoring, DisableBehaviorMonitoring, DisableIOAVProtection, DisableScriptScanning, DisableRemovableDriveScanning, DisableArchiveScanning, MAPSReporting, SubmitSamplesConsent, PUAProtection, EnableControlledFolderAccess, EnableNetworkProtection, CloudBlockLevel, ExclusionPath FROM MSFT_MpPreference") {
                 st.available = true;
                 if st.realtime.is_none() { st.realtime = wmi_bool(&pr, "DisableRealtimeMonitoring").map(|off| !off); }
                 if st.behavior.is_none() { st.behavior = wmi_bool(&pr, "DisableBehaviorMonitoring").map(|off| !off); }
                 if st.ioav.is_none() { st.ioav = wmi_bool(&pr, "DisableIOAVProtection").map(|off| !off); }
                 st.script = wmi_bool(&pr, "DisableScriptScanning").map(|off| !off);
+                st.removable_scan = wmi_bool(&pr, "DisableRemovableDriveScanning").map(|off| !off);
+                st.archive_scan = wmi_bool(&pr, "DisableArchiveScanning").map(|off| !off);
                 st.maps = wmi_u8(&pr, "MAPSReporting");
                 st.samples = wmi_u8(&pr, "SubmitSamplesConsent");
                 st.pua = wmi_u8(&pr, "PUAProtection");
                 st.cfa = wmi_u8(&pr, "EnableControlledFolderAccess");
+                st.net_prot = wmi_u8(&pr, "EnableNetworkProtection");
+                st.cloud_block = wmi_u8(&pr, "CloudBlockLevel");
                 st.exclusions = wmi_str_list(&pr, "ExclusionPath");
             }
         }
@@ -150,11 +158,27 @@ pub(crate) fn toggle(op: Op) {
                 note(if ok { applied } else { blocked_text() });
             }
         }
+        Op::NetProt => if let Some(on) = net_prot_on() { dispatch_op(SecOp::MpU8 { prop: "EnableNetworkProtection", value: u8::from(!on) }, applied, blocked_text()); },
+        Op::CloudHigh => if let Some(on) = cloud_high_on() { dispatch_op(SecOp::MpU8 { prop: "CloudBlockLevel", value: if on { 0 } else { 2 } }, applied, blocked_text()); },
+        Op::UsbScan => if let Some(on) = usb_scan_on() { dispatch_op(SecOp::MpBool { prop: "DisableRemovableDriveScanning", value: on }, applied, blocked_text()); },
+        Op::ArchiveScan => if let Some(on) = archive_scan_on() { dispatch_op(SecOp::MpBool { prop: "DisableArchiveScanning", value: on }, applied, blocked_text()); },
+        Op::LsaProtect => if let Some(on) = lsa_on() { dispatch_op(SecOp::Harden { key: "lsa", on: !on }, tr!("rust_settings.applied_restart_required").into(), blocked_text()); },
+        Op::DisableSmb1 => if let Some(on) = smb1_disabled() { dispatch_op(SecOp::Harden { key: "smb1", on: !on }, tr!("rust_settings.applied_restart_required").into(), blocked_text()); },
+        Op::DisableLlmnr => if let Some(on) = llmnr_disabled() { dispatch_op(SecOp::Harden { key: "llmnr", on: !on }, applied, blocked_text()); },
+        Op::DisableAutoRun => if let Some(on) = autorun_disabled() { dispatch_op(SecOp::Harden { key: "autorun", on: !on }, applied, blocked_text()); },
+        Op::PublicLockdown => if let Some(on) = public_lockdown_on() { dispatch_op(SecOp::Harden { key: "publock", on: !on }, applied, blocked_text()); },
         _ => {}
     }
 }
 
 pub(crate) fn toggle_defender(hwnd: HWND, kind: &str) {
+    let applied = tr!("rust_settings.applied").to_string();
+    match kind {
+        "shield-all" => return dispatch_op(SecOp::ShieldAll, tr!("rust_settings.shield_all_done").into(), blocked_text()),
+        "cleanweb-on" => return dispatch_op(SecOp::CleanWebDns(true), tr!("rust_settings.cleanweb_dns_applied").into(), blocked_text()),
+        "cleanweb-off" => return dispatch_op(SecOp::CleanWebDns(false), tr!("rust_settings.cleanweb_dns_restored").into(), blocked_text()),
+        _ => {}
+    }
     let Some(def) = def_snapshot().filter(|d| d.available) else {
         return open_uri(hwnd, "windowsdefender://threatsettings/");
     };
@@ -162,7 +186,6 @@ pub(crate) fn toggle_defender(hwnd: HWND, kind: &str) {
         note(tr!("rust_settings.tamper_protection_is_on_change_it_in_win").into());
         return open_uri(hwnd, "windowsdefender://threatsettings/");
     }
-    let applied = tr!("rust_settings.applied").to_string();
     let op = match kind {
         "realtime" => def.realtime.map(|on| SecOp::MpBool { prop: "DisableRealtimeMonitoring", value: on }),
         "behavior" => def.behavior.map(|on| SecOp::MpBool { prop: "DisableBehaviorMonitoring", value: on }),

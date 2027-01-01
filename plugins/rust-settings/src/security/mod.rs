@@ -84,6 +84,10 @@ struct DefState {
     samples: Option<u8>, // 0 prompt, 1 safe, 2 never, 3 all
     pua: Option<u8>,     // 0 off, 1 on, 2 audit
     cfa: Option<u8>,     // 0 off, 1 on, 2 audit
+    net_prot: Option<u8>, // 0 off, 1 block, 2 audit
+    cloud_block: Option<u8>, // 0 default, 2 high, 4 high+, 6 zero-tolerance
+    removable_scan: Option<bool>,
+    archive_scan: Option<bool>,
     version: Option<String>,
     exclusions: Option<Vec<String>>,
 }
@@ -106,6 +110,9 @@ enum SecOp {
     MpU8 { prop: &'static str, value: u8 },
     AddExclusion(String),
     RemoveExclusion(String),
+    Harden { key: &'static str, on: bool },
+    ShieldAll,
+    CleanWebDns(bool),
 }
 
 pub(super) fn is_home() -> bool {
@@ -155,6 +162,7 @@ pub(super) fn forget() {
 
 mod cards;
 mod defender;
+mod hardening;
 mod icons;
 mod ops;
 mod paint;
@@ -215,6 +223,10 @@ mod tests {
             SecOp::MpU8 { prop: "EnableControlledFolderAccess", value: 1 },
             SecOp::AddExclusion(r"C:\My Projects\Build\".into()),
             SecOp::RemoveExclusion(r"C:\Temp".into()),
+            SecOp::Harden { key: "lsa", on: true },
+            SecOp::Harden { key: "smb1", on: true },
+            SecOp::ShieldAll,
+            SecOp::CleanWebDns(true),
         ] {
             let encoded = encode_op(&op);
             assert_eq!(encoded[0], "--sec");

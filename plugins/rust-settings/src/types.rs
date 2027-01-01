@@ -145,6 +145,8 @@ pub(crate) enum Op {
     WallpaperLink, // the picture behind the link on the clipboard
     FwDomain, FwPrivate, FwPublic, SmartScreen, Pua,
     EdgeSmartScreen, EdgePua, Cfa, MemoryIntegrity,
+    NetProt, CloudHigh, UsbScan, ArchiveScan,
+    LsaProtect, DisableSmb1, DisableLlmnr, DisableAutoRun, PublicLockdown,
 }
 
 /// The languages the drop-down offers, in the order it shows them.

@@ -1,6 +1,10 @@
 //! Security sub-page row builders (Threats, Firewall, App & Browser, Device, History).
 
 use super::defender::{def_snapshot, read_defender, read_threats};
+use super::hardening::{
+    archive_scan_on, autorun_disabled, cloud_high_on, llmnr_disabled, lsa_on, net_prot_on,
+    public_lockdown_on, shield_score, smb1_disabled, usb_scan_on,
+};
 use super::ops::{hvci_needs_restart, is_admin};
 use super::status::{
     cfa_on, edge_pua_on, edge_smartscreen_on, fw_domain, fw_private, fw_public, health, hvci_on,
@@ -71,6 +75,26 @@ pub(crate) fn rows() -> Vec<Row> {
                 Row::Item(tr!("rust_settings.scan_downloaded_files_ioav").into(), mp_val(def.ioav), Cmd::SecToggle("ioav")),
                 Row::Item(tr!("rust_settings.script_scanning").into(), mp_val(def.script), Cmd::SecToggle("script")),
 
+                Row::Header(tr!("rust_settings.shield_header").into()),
+                Row::Hint(
+                    Box::new(Row::Item(
+                        tr!("rust_settings.shield_all_btn").into(),
+                        { let (on, total) = shield_score(); format!("{on} / {total}") },
+                        Cmd::SecToggle("shield-all"),
+                    )),
+                    tr!("rust_settings.shield_all_hint").into(),
+                ),
+                Row::Hint(
+                    Box::new(Row::Switch(tr!("rust_settings.net_prot_label").into(), net_prot_on, Op::NetProt)),
+                    tr!("rust_settings.net_prot_hint").into(),
+                ),
+                Row::Hint(
+                    Box::new(Row::Switch(tr!("rust_settings.cloud_high_label").into(), cloud_high_on, Op::CloudHigh)),
+                    tr!("rust_settings.cloud_high_hint").into(),
+                ),
+                Row::Switch(tr!("rust_settings.usb_scan_label").into(), usb_scan_on, Op::UsbScan),
+                Row::Switch(tr!("rust_settings.archive_scan_label").into(), archive_scan_on, Op::ArchiveScan),
+
                 Row::Header(tr!("rust_settings.actions").into()),
                 Row::Item(tr!("rust_settings.quick_scan").into(), busy(""), Cmd::Defender(&["-Scan", "-ScanType", "1"])),
                 Row::Item(tr!("rust_settings.full_scan").into(), busy(tr!("rust_settings.can_take_hours")), Cmd::Defender(&["-Scan", "-ScanType", "2"])),
@@ -103,6 +127,20 @@ pub(crate) fn rows() -> Vec<Row> {
             Row::Switch(tr!("rust_settings.domain_network").into(), fw_domain, Op::FwDomain),
             Row::Switch(tr!("rust_settings.private_network").into(), fw_private, Op::FwPrivate),
             Row::Switch(tr!("rust_settings.public_network").into(), fw_public, Op::FwPublic),
+            Row::Header(tr!("rust_settings.cleanweb_header").into()),
+            Row::Hint(
+                Box::new(Row::Switch(tr!("rust_settings.public_lockdown_label").into(), public_lockdown_on, Op::PublicLockdown)),
+                tr!("rust_settings.public_lockdown_hint").into(),
+            ),
+            Row::Hint(
+                Box::new(Row::Switch(tr!("rust_settings.llmnr_label").into(), llmnr_disabled, Op::DisableLlmnr)),
+                tr!("rust_settings.llmnr_hint").into(),
+            ),
+            Row::Hint(
+                Box::new(Row::Item(tr!("rust_settings.cleanweb_dns_on").into(), "94.140.14.14".into(), Cmd::SecToggle("cleanweb-on"))),
+                tr!("rust_settings.cleanweb_dns_hint").into(),
+            ),
+            Row::Item(tr!("rust_settings.cleanweb_dns_off").into(), "DHCP".into(), Cmd::SecToggle("cleanweb-off")),
             Row::Header(tr!("rust_settings.more_options").into()),
             Row::Item(tr!("rust_settings.firewall_settings").into(), open_win.into(), Cmd::DefenderUri("windowsdefender://network/")),
         ],
@@ -124,12 +162,23 @@ pub(crate) fn rows() -> Vec<Row> {
             } else {
                 tr!("rust_settings.memory_integrity")
             };
-            let lsa = sys::dword(HKEY_LOCAL_MACHINE, LSA_KEY, "RunAsPPL").is_some_and(|v| v != 0);
             let sec_boot = sys::dword(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled") == Some(1);
             vec![
                 Row::Header(tr!("rust_settings.core_isolation").into()),
                 Row::Switch(hvci_label.into(), hvci_on, Op::MemoryIntegrity),
-                Row::Info(tr!("rust_settings.lsa_protection").into(), on_label(lsa)),
+                Row::Hint(
+                    Box::new(Row::Switch(tr!("rust_settings.lsa_protection").into(), lsa_on, Op::LsaProtect)),
+                    tr!("rust_settings.lsa_hint").into(),
+                ),
+                Row::Header(tr!("rust_settings.vuln_patch_header").into()),
+                Row::Hint(
+                    Box::new(Row::Switch(tr!("rust_settings.smb1_label").into(), smb1_disabled, Op::DisableSmb1)),
+                    tr!("rust_settings.smb1_hint").into(),
+                ),
+                Row::Hint(
+                    Box::new(Row::Switch(tr!("rust_settings.autorun_label").into(), autorun_disabled, Op::DisableAutoRun)),
+                    tr!("rust_settings.autorun_hint").into(),
+                ),
                 Row::Header(tr!("rust_settings.hardware_security").into()),
                 Row::Info(tr!("rust_settings.secure_boot").into(), on_label(sec_boot)),
                 Row::Info("TPM".into(), tpm().map_or_else(|| tr!("rust_settings.none").into(), String::from)),
