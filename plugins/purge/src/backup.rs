@@ -104,7 +104,7 @@ mod tests {
         let loaded = load_entries(&tmp.0);
         assert_eq!(loaded, vec![task.clone(), app.clone()]);
 
-        save_remaining(&tmp.0, &[app.clone()]).unwrap();
+        save_remaining(&tmp.0, std::slice::from_ref(&app)).unwrap();
         assert_eq!(load_entries(&tmp.0), vec![app]);
 
         save_remaining(&tmp.0, &[]).unwrap();
