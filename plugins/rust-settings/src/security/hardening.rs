@@ -13,6 +13,14 @@ pub(super) const SMB_SIGN_KEY: &str = r"SYSTEM\CurrentControlSet\Services\Lanman
 pub(super) const LLMNR_KEY: &str = r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient";
 pub(super) const AUTORUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer";
 pub(super) const PUBLIC_FW_KEY: &str = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile";
+pub(super) const COPILOT_POL: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot";
+pub(super) const WINAI_POL: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI";
+pub(super) const NOTEPAD_POL: &str = r"SOFTWARE\Policies\WindowsNotepad";
+pub(super) const PAINT_POL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint";
+pub(super) const QOS_POL: &str = r"SOFTWARE\Policies\Microsoft\Windows\Psched";
+pub(super) const TELEMETRY_POL: &str = r"SOFTWARE\Policies\Microsoft\Windows\DataCollection";
+pub(super) const CLASSIC_MENU_CLSID: &str = r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
+pub(super) const CLASSIC_MENU_INPROC: &str = r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32";
 
 /// Allowlisted hardening keys accepted by `--sec harden <key> <0|1>`.
 pub(super) fn harden_key(s: &str) -> Option<&'static str> {
@@ -22,6 +30,8 @@ pub(super) fn harden_key(s: &str) -> Option<&'static str> {
         "llmnr" => Some("llmnr"),
         "autorun" => Some("autorun"),
         "publock" => Some("publock"),
+        "winai" => Some("winai"),
+        "qos" => Some("qos"),
         _ => None,
     }
 }
@@ -60,6 +70,50 @@ pub(crate) fn autorun_disabled() -> Option<bool> {
 
 pub(crate) fn public_lockdown_on() -> Option<bool> {
     Some(sys::dword(HKEY_LOCAL_MACHINE, PUBLIC_FW_KEY, "DoNotAllowExceptions") == Some(1))
+}
+
+pub(crate) fn winai_disabled() -> Option<bool> {
+    Some(
+        sys::dword(HKEY_LOCAL_MACHINE, COPILOT_POL, "TurnOffWindowsCopilot") == Some(1)
+            && sys::dword(HKEY_LOCAL_MACHINE, WINAI_POL, "DisableAIDataAnalysis") == Some(1),
+    )
+}
+
+pub(crate) fn qos_boost_on() -> Option<bool> {
+    Some(sys::dword(HKEY_LOCAL_MACHINE, QOS_POL, "NonBestEffortLimit") == Some(0))
+}
+
+pub(crate) fn classic_menu_on() -> Option<bool> {
+    Some(sys::string(HKEY_CURRENT_USER, CLASSIC_MENU_INPROC, "").is_some())
+}
+
+pub(crate) fn set_classic_menu(on: bool) -> bool {
+    use windows_sys::Win32::System::Registry::{REG_SZ, RegDeleteTreeW, RegSetKeyValueW};
+    unsafe {
+        if on {
+            let empty = [0u16];
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                wide(CLASSIC_MENU_INPROC).as_ptr(),
+                wide("").as_ptr(),
+                REG_SZ,
+                empty.as_ptr().cast(),
+                2,
+            ) == ERROR_SUCCESS
+        } else {
+            let rc = RegDeleteTreeW(HKEY_CURRENT_USER, wide(CLASSIC_MENU_CLSID).as_ptr());
+            rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND
+        }
+    }
+}
+
+pub(crate) fn open_toolkit_hub(hwnd: HWND) -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let hub = std::path::Path::new(r"d:\Apps\WinRust\開啟WinRust總匯工具箱.cmd");
+    let dl = std::path::Path::new(r"C:\Users\chuan\Downloads\Assistant_Downloads");
+    let target = if hub.exists() { hub } else if dl.exists() { dl } else { return false };
+    let t = wide(&target.to_string_lossy());
+    unsafe { ShellExecuteW(hwnd, wide("open").as_ptr(), t.as_ptr(), null(), null(), SW_SHOWNORMAL) as isize > 32 }
 }
 
 /// Counts active protections out of the 9 hardening checks for the one-click Shield summary.
@@ -104,6 +158,20 @@ pub(super) fn apply_harden(key: &str, on: bool) -> bool {
                 .status()
                 .is_ok_and(|s| s.success());
             reg_ok || live_ok
+        }
+        "winai" => {
+            let v = u32::from(on);
+            let mut ok = sys::set_hklm_dword(COPILOT_POL, "TurnOffWindowsCopilot", v);
+            ok |= sys::set_hklm_dword(WINAI_POL, "DisableAIDataAnalysis", v);
+            ok |= sys::set_hklm_dword(NOTEPAD_POL, "DisableAIFeatures", v);
+            ok |= sys::set_hklm_dword(PAINT_POL, "DisableCocreator", v);
+            ok |= sys::set_hklm_dword(PAINT_POL, "DisableGenerativeFill", v);
+            ok
+        }
+        "qos" => {
+            let a = sys::set_hklm_dword(QOS_POL, "NonBestEffortLimit", if on { 0 } else { 20 });
+            let b = sys::set_hklm_dword(TELEMETRY_POL, "AllowTelemetry", if on { 0 } else { 1 });
+            a || b
         }
         _ => false,
     }
@@ -182,7 +250,7 @@ mod tests {
 
     #[test]
     fn harden_key_accepts_only_known_mitigations() {
-        for k in ["lsa", "smb1", "llmnr", "autorun", "publock"] {
+        for k in ["lsa", "smb1", "llmnr", "autorun", "publock", "winai", "qos"] {
             assert_eq!(harden_key(k), Some(k));
         }
         assert_eq!(harden_key(""), None);

@@ -2,8 +2,9 @@
 
 use super::defender::{def_snapshot, read_defender, read_threats};
 use super::hardening::{
-    archive_scan_on, autorun_disabled, cleanweb_active, cloud_high_on, llmnr_disabled, lsa_on,
-    net_prot_on, public_lockdown_on, shield_score, smb1_disabled, usb_scan_on,
+    archive_scan_on, autorun_disabled, classic_menu_on, cleanweb_active, cloud_high_on,
+    llmnr_disabled, lsa_on, net_prot_on, public_lockdown_on, qos_boost_on, shield_score,
+    smb1_disabled, usb_scan_on, winai_disabled,
 };
 use super::ops::{hvci_needs_restart, is_admin};
 use super::status::{
@@ -182,6 +183,23 @@ pub(crate) fn rows() -> Vec<Row> {
                 Row::Hint(
                     Box::new(Row::Switch(tr!("rust_settings.autorun_label").into(), autorun_disabled, Op::DisableAutoRun)),
                     tr!("rust_settings.autorun_hint").into(),
+                ),
+                Row::Header(tr!("rust_settings.sys_tune_header").into()),
+                Row::Hint(
+                    Box::new(Row::Switch(tr!("rust_settings.winai_label").into(), winai_disabled, Op::DisableWinAi)),
+                    tr!("rust_settings.winai_hint").into(),
+                ),
+                Row::Hint(
+                    Box::new(Row::Switch(tr!("rust_settings.classic_menu_label").into(), classic_menu_on, Op::ClassicContextMenu)),
+                    tr!("rust_settings.classic_menu_hint").into(),
+                ),
+                Row::Hint(
+                    Box::new(Row::Switch(tr!("rust_settings.qos_boost_label").into(), qos_boost_on, Op::QosBoost)),
+                    tr!("rust_settings.qos_boost_hint").into(),
+                ),
+                Row::Hint(
+                    Box::new(Row::Item(tr!("rust_settings.toolbox_btn").into(), "17 Tools".into(), Cmd::SecToggle("open-toolbox"))),
+                    tr!("rust_settings.toolbox_hint").into(),
                 ),
                 Row::Header(tr!("rust_settings.hardware_security").into()),
                 Row::Info(tr!("rust_settings.secure_boot").into(), on_label(sec_boot)),

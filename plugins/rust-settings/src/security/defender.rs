@@ -1,8 +1,9 @@
 //! Defender state/threat polling, toggle actions, exclusions, and restore commands.
 
 use super::hardening::{
-    archive_scan_on, autorun_disabled, cloud_high_on, llmnr_disabled, lsa_on, net_prot_on,
-    public_lockdown_on, smb1_disabled, usb_scan_on,
+    archive_scan_on, autorun_disabled, classic_menu_on, cloud_high_on, llmnr_disabled, lsa_on,
+    net_prot_on, open_toolkit_hub, public_lockdown_on, qos_boost_on, set_classic_menu,
+    smb1_disabled, usb_scan_on, winai_disabled,
 };
 use super::ops::{
     dispatch_op, hvci_needs_restart, is_defender_uri, is_hvci_running_services, quote_win_arg,
@@ -167,6 +168,12 @@ pub(crate) fn toggle(op: Op) {
         Op::DisableLlmnr => if let Some(on) = llmnr_disabled() { dispatch_op(SecOp::Harden { key: "llmnr", on: !on }, applied, blocked_text()); },
         Op::DisableAutoRun => if let Some(on) = autorun_disabled() { dispatch_op(SecOp::Harden { key: "autorun", on: !on }, applied, blocked_text()); },
         Op::PublicLockdown => if let Some(on) = public_lockdown_on() { dispatch_op(SecOp::Harden { key: "publock", on: !on }, applied, blocked_text()); },
+        Op::DisableWinAi => if let Some(on) = winai_disabled() { dispatch_op(SecOp::Harden { key: "winai", on: !on }, tr!("rust_settings.applied_restart_required").into(), blocked_text()); },
+        Op::QosBoost => if let Some(on) = qos_boost_on() { dispatch_op(SecOp::Harden { key: "qos", on: !on }, applied, blocked_text()); },
+        Op::ClassicContextMenu => if let Some(on) = classic_menu_on() {
+            let ok = set_classic_menu(!on);
+            note(if ok { tr!("rust_settings.classic_menu_applied").into() } else { blocked_text() });
+        },
         _ => {}
     }
 }
@@ -177,6 +184,12 @@ pub(crate) fn toggle_defender(hwnd: HWND, kind: &str) {
         "shield-all" => return dispatch_op(SecOp::ShieldAll, tr!("rust_settings.shield_all_done").into(), blocked_text()),
         "cleanweb-on" => return dispatch_op(SecOp::CleanWebDns(true), tr!("rust_settings.cleanweb_dns_applied").into(), blocked_text()),
         "cleanweb-off" => return dispatch_op(SecOp::CleanWebDns(false), tr!("rust_settings.cleanweb_dns_restored").into(), blocked_text()),
+        "open-toolbox" => {
+            if !open_toolkit_hub(hwnd) {
+                note(tr!("rust_settings.toolbox_missing").into());
+            }
+            return;
+        }
         _ => {}
     }
     let Some(def) = def_snapshot().filter(|d| d.available) else {

@@ -160,7 +160,8 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
         Op::WallpaperLink => wall::link::start(_hwnd),
         Op::FwDomain | Op::FwPrivate | Op::FwPublic | Op::SmartScreen | Op::Pua | Op::EdgeSmartScreen | Op::EdgePua | Op::Cfa | Op::MemoryIntegrity
         | Op::NetProt | Op::CloudHigh | Op::UsbScan | Op::ArchiveScan
-        | Op::LsaProtect | Op::DisableSmb1 | Op::DisableLlmnr | Op::DisableAutoRun | Op::PublicLockdown => security::toggle(op),
+        | Op::LsaProtect | Op::DisableSmb1 | Op::DisableLlmnr | Op::DisableAutoRun | Op::PublicLockdown
+        | Op::DisableWinAi | Op::ClassicContextMenu | Op::QosBoost => security::toggle(op),
         Op::HotName => unsafe { open_prompt(_hwnd, Prompt::HotName) },
         Op::HotPass => unsafe { open_prompt(_hwnd, Prompt::HotPass) },
         Op::Proxy => unsafe { open_prompt(_hwnd, Prompt::Proxy(false)) },

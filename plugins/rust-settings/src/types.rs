@@ -147,6 +147,7 @@ pub(crate) enum Op {
     EdgeSmartScreen, EdgePua, Cfa, MemoryIntegrity,
     NetProt, CloudHigh, UsbScan, ArchiveScan,
     LsaProtect, DisableSmb1, DisableLlmnr, DisableAutoRun, PublicLockdown,
+    DisableWinAi, ClassicContextMenu, QosBoost,
 }
 
 /// The languages the drop-down offers, in the order it shows them.
