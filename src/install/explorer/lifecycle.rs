@@ -112,6 +112,7 @@ fn register_shell_launch(sid: &str, sh: &Path, first_setup: bool) -> Result<bool
     }
     let gpo_managed = winrust_common::policy::shell_is_gpo_managed(&winrust_common::policy::read_shell_policy());
     let want_shell = !gpo_managed
+        && skip_explorer_shell()
         && winrust_common::reg::get_dword(&switch_key, "ReplaceExplorer") == Some(1)
         && winrust_common::reg::get_dword(&switch_key, "NativeDesktop") != Some(1);
     // Register per-user HKCU\...\Winlogon\Shell so Winlogon starts rs-shell directly without Explorer flashing on logon.

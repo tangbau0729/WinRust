@@ -182,6 +182,8 @@ pub(super) unsafe fn fg_covers(bar: HWND) -> Vec<RECT> {
     let exe = if fs { exe_of(fg) } else { String::new() };
     let exs = GetWindowLongW(fg, GWL_EXSTYLE) as u32;
     if is_capture_window(&exe, style, exs, || !GetWindow(fg, GW_OWNER).is_null()) {
+        // Keep the bar visible (no flicker, #224) but yield Z-order behind the capture overlay so its top toolbar is never clipped (#5398).
+        SetWindowPos(bar, fg, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         return Vec::new();
     }
     if fs {

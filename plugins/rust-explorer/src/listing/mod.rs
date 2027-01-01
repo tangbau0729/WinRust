@@ -73,6 +73,14 @@ pub(super) fn desk_sort_col(id: i32) -> Option<usize> {
 /// With `by` the rows are then ordered by date bucket or by type, so each heading is followed by its files.
 pub(crate) fn sort_rows(rows: &mut [Row], col: usize, asc: bool, by: Option<Group>) {
     fn key(r: &Row) -> &str { r.name.rsplit('\\').next().unwrap_or("") }
+    // Keep desktop system icons (Recycle Bin, This PC, etc.) pinned in their canonical order instead of sorting by raw GUID (#5402).
+    let rows = if desk() {
+        rows.sort_by_key(|r| !is_special_row(&r.name));
+        let pinned = rows.iter().take_while(|r| is_special_row(&r.name)).count();
+        &mut rows[pinned..]
+    } else {
+        rows
+    };
     let mixed = !desk() && (mixed_marker().exists() || (col == 3 && winrust_common::reg::get_dword(r"HKCU\Software\WinRust\Enhancements", "MixedBySize").unwrap_or(0) != 0));
     // by name first: each later sort keeps the order of the rows that are equal for it
     if col != 2 { sort_by(rows, asc || (1..=6).contains(&col), |r| name_key(key(r))); } // the type key has the name in it
